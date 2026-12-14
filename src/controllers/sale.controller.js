@@ -180,6 +180,7 @@ export const getSaleById = async (req, res) => {
 
     const installments = await db.query(
       `SELECT *,
+        to_char(paid_at, 'YYYY-MM-DD') AS payment_date,
         due_date < CURRENT_DATE AND paid = false AS overdue
        FROM installments
        WHERE sale_id = $1
@@ -227,7 +228,8 @@ export const listInstallmentsByClient = async (req, res) => {
     const { clientId } = req.params;
 
     const result = await db.query(`
-      SELECT i.*, 
+      SELECT i.*,
+        to_char(i.paid_at, 'YYYY-MM-DD') AS payment_date,
         i.due_date < CURRENT_DATE AND i.paid = false AS overdue
       FROM installments i
       JOIN sales s ON s.id = i.sale_id
@@ -247,18 +249,33 @@ export const listInstallmentsByClient = async (req, res) => {
 export const markInstallmentPaid = async (req, res) => {
   try {
     const { id } = req.params;
+    const { paidAt } = req.body ?? {};
+
+    if (paidAt !== undefined) {
+      if (typeof paidAt !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(paidAt) || paidAt.startsWith("0000")) {
+        return res.status(400).json({ error: "Informe uma data de pagamento válida." });
+      }
+
+      const date = new Date(`${paidAt}T00:00:00Z`);
+      if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== paidAt) {
+        return res.status(400).json({ error: "Informe uma data de pagamento válida." });
+      }
+    }
 
     const result = await db.query(
       `UPDATE installments
-       SET 
-         paid = true,
-         paid_at = NOW()
-       WHERE id = $1
-       RETURNING *`,
-      [id]
+       SET paid = true,
+           paid_at = COALESCE($2::date::timestamp, LOCALTIMESTAMP)
+       WHERE id = $1 AND paid IS NOT TRUE
+       RETURNING *, to_char(paid_at, 'YYYY-MM-DD') AS payment_date`,
+      [id, paidAt ?? null]
     );
 
     if (result.rowCount === 0) {
+      const existing = await db.query("SELECT 1 FROM installments WHERE id = $1", [id]);
+      if (existing.rowCount > 0) {
+        return res.status(409).json({ error: "Esta parcela já foi paga." });
+      }
       return res.status(404).json({ error: "Parcela não encontrada" });
     }
 

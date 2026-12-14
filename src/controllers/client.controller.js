@@ -12,7 +12,12 @@ export async function createClient(req, res) {
 
     res.json({ message: "Client created", clientId: result.rows[0].id });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "Já existe um cliente com este CPF." });
+    }
+
+    console.error("Erro ao criar cliente", err.code);
+    res.status(500).json({ error: "Não foi possível cadastrar o cliente." });
   }
 }
 
